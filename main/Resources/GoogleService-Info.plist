@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>API_KEY</key>
+	<string>AIzaSyCkV7w8E2w0ugZ6DpJhrou9g2Jwxcij4_I</string>
+	<key>GCM_SENDER_ID</key>
+	<string>676751846908</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.activityfriends.app</string>
+	<key>PROJECT_ID</key>
+	<string>qwertywq-b2b4c</string>
+	<key>STORAGE_BUCKET</key>
+	<string>qwertywq-b2b4c.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:676751846908:ios:2ca882c278f88849241679</string>
+</dict>
+</plist>

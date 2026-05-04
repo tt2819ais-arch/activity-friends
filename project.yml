@@ -1,0 +1,92 @@
+# XcodeGen project spec for Activity Friends.
+# Generates ActivityFriends.xcodeproj from this file via `xcodegen generate`.
+
+name: ActivityFriends
+
+options:
+  bundleIdPrefix: com.activityfriends
+  deploymentTarget:
+    iOS: "17.0"
+  developmentLanguage: ru
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: ""
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+    ENABLE_BITCODE: "NO"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: "NO"
+    GCC_TREAT_WARNINGS_AS_ERRORS: "NO"
+
+# Firebase iOS SDK via SPM.
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: "11.0.0"
+
+targets:
+  ActivityFriends:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      # Shared + app-only files. The widget files are excluded by name.
+      - path: main
+        excludes:
+          - "WidgetBundle.swift"
+          - "WidgetMain.swift"
+          - "WidgetLiveActivity.swift"
+          - "Resources/WidgetInfo.plist"
+          - "Resources/Widget.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.activityfriends.app
+        INFOPLIST_FILE: main/Resources/AppInfo.plist
+        CODE_SIGN_ENTITLEMENTS: main/Resources/App.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: "NO"
+        ENABLE_PREVIEWS: "YES"
+    dependencies:
+      - target: ActivityFriendsWidget
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseMessaging
+
+  ActivityFriendsWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      # Shared types/helpers + widget-only files. App-only views/managers excluded.
+      - path: main
+        includes:
+          - "Models.swift"
+          - "Activities.swift"
+          - "SharedStorage.swift"
+          - "Theme.swift"
+          - "Localization.swift"
+          - "Helpers.swift"
+          - "LiveActivityShared.swift"
+          - "WidgetContent.swift"
+          - "WidgetBundle.swift"
+          - "WidgetMain.swift"
+          - "WidgetLiveActivity.swift"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.activityfriends.app.widget
+        INFOPLIST_FILE: main/Resources/WidgetInfo.plist
+        CODE_SIGN_ENTITLEMENTS: main/Resources/Widget.entitlements
+        SKIP_INSTALL: "YES"
+        ENABLE_PREVIEWS: "YES"
