@@ -68,30 +68,54 @@ final class AppState: ObservableObject {
     var isAuthenticated: Bool { me != nil }
 
     func bootstrap() async {
-        if let uid = backend.currentUid, let user = try? await backend.getUser(uid: uid) {
-            me = user
-            await refreshAll()
-            await refreshSteps()
+        Log.info("app", "Bootstrap started")
+        if let uid = backend.currentUid {
+            Log.debug("app", "Found persisted uid \(uid.prefix(8))…")
+            if let user = try? await backend.getUser(uid: uid) {
+                me = user
+                Log.info("auth", "Restored session for \(user.username)")
+                await refreshAll()
+                await refreshSteps()
+            } else {
+                Log.warn("auth", "Persisted uid found but user document missing")
+            }
+        } else {
+            Log.info("auth", "No persisted session")
         }
     }
 
     // MARK: Auth
 
     func signUp(username: String, displayName: String, password: String) async throws {
-        let user = try await backend.signUp(username: username, displayName: displayName, password: password)
-        self.me = user
-        await refreshAll()
-        await refreshSteps()
+        Log.info("auth", "Sign-up requested: \(username)")
+        do {
+            let user = try await backend.signUp(username: username, displayName: displayName, password: password)
+            self.me = user
+            Log.info("auth", "Sign-up OK: \(user.username) uid=\(user.id.prefix(8))…")
+            await refreshAll()
+            await refreshSteps()
+        } catch {
+            Log.error("auth", "Sign-up failed", error: error)
+            throw error
+        }
     }
 
     func signIn(username: String, password: String) async throws {
-        let user = try await backend.signIn(username: username, password: password)
-        self.me = user
-        await refreshAll()
-        await refreshSteps()
+        Log.info("auth", "Sign-in requested: \(username)")
+        do {
+            let user = try await backend.signIn(username: username, password: password)
+            self.me = user
+            Log.info("auth", "Sign-in OK: \(user.username)")
+            await refreshAll()
+            await refreshSteps()
+        } catch {
+            Log.error("auth", "Sign-in failed", error: error)
+            throw error
+        }
     }
 
     func signOut() {
+        Log.info("auth", "Sign-out")
         backend.signOut()
         me = nil
         friends = []
@@ -135,27 +159,35 @@ final class AppState: ObservableObject {
 
     func refreshSteps() async {
         let mgr = HealthKitManager.shared
-        if mgr.isAvailable {
-            await mgr.requestAuthorization()
-            let s = await mgr.todaySteps(timezone: timezone)
-            stepsAvailable = mgr.authState == .authorized
-            stepsToday = s
-            if var u = me {
-                let oldSteps = u.stepsToday
-                u.stepsToday = s
-                u.streakDays = updatedStreak(for: u, newSteps: s, oldSteps: oldSteps)
-                me = u
-                try? await backend.updateMe(u)
-                let day = DateFmt.startOfDay(Date(), in: timezone)
-                let f = DateFormatter()
-                f.dateFormat = "yyyy-MM-dd"
-                f.timeZone = timezone
-                let dayKey = f.string(from: day)
-                let entry = DailySteps(id: "\(u.id)-\(dayKey)", userId: u.id, date: day, steps: s)
-                try? await backend.setDailySteps(entry)
-            }
-        } else {
+        guard mgr.isAvailable else {
             stepsAvailable = false
+            Log.warn("health", "HealthKit unavailable on device")
+            motivation = MotivationalPhrases.phrase(forSteps: stepsToday, language: l10n.language)
+            return
+        }
+
+        // Always re-request — iOS de-dupes prompts so the user only sees the
+        // sheet once, but this lets us re-probe in case they granted access
+        // after first denying.
+        await mgr.requestAuthorization()
+        let s = await mgr.todaySteps(timezone: timezone)
+        stepsAvailable = (mgr.authState == .authorized || s > 0)
+        stepsToday = s
+        Log.info("health", "Steps today: \(s); state=\(mgr.authState)")
+
+        if var u = me {
+            let oldSteps = u.stepsToday
+            u.stepsToday = s
+            u.streakDays = updatedStreak(for: u, newSteps: s, oldSteps: oldSteps)
+            me = u
+            try? await backend.updateMe(u)
+            let day = DateFmt.startOfDay(Date(), in: timezone)
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd"
+            f.timeZone = timezone
+            let dayKey = f.string(from: day)
+            let entry = DailySteps(id: "\(u.id)-\(dayKey)", userId: u.id, date: day, steps: s)
+            try? await backend.setDailySteps(entry)
         }
         motivation = MotivationalPhrases.phrase(forSteps: stepsToday, language: l10n.language)
         syncSnapshotsToWidget()
@@ -173,12 +205,21 @@ final class AppState: ObservableObject {
     // MARK: Activity changes
 
     func setActivity(_ activityId: String, customName: String? = nil) async {
-        guard var u = me else { return }
+        guard var u = me else {
+            Log.warn("activity", "setActivity called with no user")
+            return
+        }
+        Log.info("activity", "Set activity → \(activityId)" + (customName.map { " (\($0))" } ?? ""))
         u.currentActivityId = activityId
         u.customActivityName = customName
         u.lastActivityChangeAt = Date()
         me = u
-        try? await backend.updateMe(u)
+        do {
+            try await backend.updateMe(u)
+            Log.debug("activity", "Synced activity to backend")
+        } catch {
+            Log.error("activity", "Backend sync failed", error: error)
+        }
         let entry = ActivityHistoryEntry(id: UUID().uuidString,
                                          userId: u.id, activityId: activityId, customName: customName,
                                          moodId: u.moodId, startedAt: Date(), endedAt: nil,
@@ -193,6 +234,7 @@ final class AppState: ObservableObject {
 
     func setMood(_ moodId: String?) async {
         guard var u = me else { return }
+        Log.info("mood", "Set mood → \(moodId ?? "nil")")
         u.moodId = moodId
         me = u
         try? await backend.updateMe(u)
@@ -356,6 +398,10 @@ final class AppState: ObservableObject {
     // MARK: Widget snapshot sync
 
     func syncSnapshotsToWidget() {
+        let isAppGroupAvailable = (UserDefaults(suiteName: SharedStorage.appGroupId) != nil)
+        if !isAppGroupAvailable {
+            Log.warn("widget", "App Group not available — widget can't read shared snapshot")
+        }
         if let me = me {
             SharedStorage.me = MeSnapshot(
                 displayName: me.displayName,
@@ -367,11 +413,13 @@ final class AppState: ObservableObject {
                 streakDays: me.streakDays,
                 updatedAt: Date()
             )
+            Log.debug("widget", "Wrote me snapshot: act=\(me.currentActivityId) steps=\(stepsToday)")
         } else {
             SharedStorage.me = nil
         }
         Task { await syncFriendSnapshot() }
         WidgetCenter.shared.reloadAllTimelines()
+        Log.debug("widget", "Reload all timelines requested")
     }
 
     func syncFriendSnapshot() async {

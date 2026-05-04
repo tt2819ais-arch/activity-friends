@@ -27,6 +27,19 @@ enum Haptics {
         g.notificationOccurred(.error)
         #endif
     }
+    static func warning() {
+        #if canImport(UIKit)
+        let g = UINotificationFeedbackGenerator()
+        g.notificationOccurred(.warning)
+        #endif
+    }
+    static func soft() {
+        #if canImport(UIKit)
+        let g = UIImpactFeedbackGenerator(style: .soft)
+        g.prepare()
+        g.impactOccurred()
+        #endif
+    }
 }
 
 enum DateFmt {
