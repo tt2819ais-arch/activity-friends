@@ -9,6 +9,8 @@ struct FriendsListView: View {
     @State private var foundUser: AppUser?
     @State private var notFound = false
     @State private var isSearching = false
+    @State private var didLoad = false
+    @State private var quickReactionFor: String?
 
     var body: some View {
         List {
@@ -17,10 +19,15 @@ struct FriendsListView: View {
                     TextField(tr("friends.search.field"), text: $searchText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button(action: doSearch) {
-                        Image(systemName: "magnifyingglass.circle.fill").font(.title2)
+                        .onSubmit(doSearch)
+                    if isSearching {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(action: doSearch) {
+                            Image(systemName: "magnifyingglass.circle.fill").font(.title2)
+                        }
+                        .disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .disabled(searchText.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
                 }
             } header: {
                 Text(tr("friends.search"))
@@ -35,12 +42,24 @@ struct FriendsListView: View {
             }
 
             Section {
-                if state.friends.isEmpty {
+                if !didLoad {
+                    ForEach(0..<3, id: \.self) { _ in SkeletonRow() }
+                } else if state.friends.isEmpty {
                     Text(tr("friends.empty")).foregroundStyle(.secondary)
                 } else {
                     ForEach(state.friends) { f in
                         NavigationLink(value: f.id) {
                             FriendRow(user: f)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                Task { try? await state.unfriend(uid: f.id); Haptics.warning() }
+                            } label: { Label(tr("friends.unfriend"), systemImage: "person.fill.xmark") }
+                            Button {
+                                Haptics.tap()
+                                quickReactionFor = f.id
+                            } label: { Label("React", systemImage: "face.smiling") }
+                            .tint(.orange)
                         }
                     }
                 }
@@ -52,8 +71,19 @@ struct FriendsListView: View {
             FriendProfileView(uid: uid)
         }
         .navigationTitle(tr("friends.title"))
-        .task { await state.refreshFriends() }
+        .task {
+            await state.refreshFriends()
+            withAnimation { didLoad = true }
+        }
         .refreshable { await state.refreshAll() }
+        .sheet(item: Binding(
+            get: { quickReactionFor.map(QuickReactionTarget.init) },
+            set: { quickReactionFor = $0?.uid }
+        )) { target in
+            QuickReactionSheet(uid: target.uid)
+                .presentationDetents([.height(200)])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     @ViewBuilder
@@ -141,5 +171,50 @@ struct FriendRow: View {
             return c.name
         }
         return Activities.name(for: user.currentActivityId, customName: user.customActivityName)
+    }
+}
+
+// MARK: - Quick reaction sheet (used by swipe action / long-press)
+
+struct QuickReactionTarget: Identifiable {
+    let uid: String
+    var id: String { uid }
+}
+
+struct QuickReactionSheet: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) var dismiss
+    let uid: String
+    @State private var sentEmoji: String?
+
+    let emojis = ["👍", "🔥", "❤️", "😂", "👏", "😮", "🤝"]
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text(tr("react.send")).font(.headline)
+            HStack(spacing: 14) {
+                ForEach(emojis, id: \.self) { e in
+                    Button {
+                        Task {
+                            Haptics.success()
+                            await state.sendReaction(toUid: uid, emoji: e)
+                            sentEmoji = e
+                            try? await Task.sleep(nanoseconds: 700_000_000)
+                            dismiss()
+                        }
+                    } label: {
+                        Text(e).font(.system(size: 32))
+                            .padding(8)
+                            .background(.thinMaterial, in: Circle())
+                    }
+                    .buttonStyle(.pressable)
+                }
+            }
+            if let e = sentEmoji {
+                FloatingEmojiView(emoji: e)
+                    .frame(height: 0)
+            }
+        }
+        .padding()
     }
 }

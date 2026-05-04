@@ -8,30 +8,39 @@ struct HomeView: View {
     @EnvironmentObject var l10n: L10nStore
     @State private var showActivityPicker = false
     @State private var showCustomActivitySheet = false
+    @State private var confettiTrigger = 0
+    @State private var lastCelebratedSteps = 0
+    @State private var lastCelebratedStreak = 0
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    header
+            ZStack {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        header
 
-                    stepsCard
-                    motivationCard
-                    currentActivityCard
-                    moodCard
-                    quickActionsRow
-                    activitiesGrid
+                        stepsCard
+                        motivationCard
+                        currentActivityCard
+                        moodCard
+                        quickActionsRow
+                        activitiesGrid
 
-                    if !state.recentReactions.isEmpty {
-                        recentReactionsCard
+                        if !state.recentReactions.isEmpty {
+                            recentReactionsCard
+                        }
                     }
+                    .padding(.horizontal)
+                    .padding(.bottom, 40)
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 40)
-            }
-            .refreshable {
-                await state.refreshAll()
-                await state.refreshSteps()
+                .refreshable {
+                    await state.refreshAll()
+                    await state.refreshSteps()
+                }
+
+                // Particle layer sits on top, ignores hits.
+                ConfettiView(trigger: $confettiTrigger)
+                    .allowsHitTesting(false)
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -49,7 +58,36 @@ struct HomeView: View {
             .sheet(isPresented: $showCustomActivitySheet) {
                 CustomActivitySheet(isPresented: $showCustomActivitySheet)
             }
+            .onChange(of: state.stepsToday) { _, newSteps in
+                checkStepMilestone(steps: newSteps)
+            }
+            .onChange(of: state.me?.streakDays ?? 0) { _, newStreak in
+                checkStreakMilestone(streak: newStreak)
+            }
         }
+    }
+
+    private func checkStepMilestone(steps: Int) {
+        // Celebrate first time crossing 5k / 10k / 15k / 20k in a session.
+        let thresholds = [5000, 10000, 15000, 20000]
+        for t in thresholds where steps >= t && lastCelebratedSteps < t {
+            celebrate()
+            lastCelebratedSteps = t
+            return
+        }
+    }
+
+    private func checkStreakMilestone(streak: Int) {
+        // Celebrate at every multiple of 7 (week, two weeks, …).
+        if streak > 0, streak % 7 == 0, streak != lastCelebratedStreak {
+            celebrate()
+            lastCelebratedStreak = streak
+        }
+    }
+
+    private func celebrate() {
+        confettiTrigger += 1
+        Haptics.success()
     }
 
     // MARK: Header
@@ -80,6 +118,8 @@ struct HomeView: View {
                 if state.stepsAvailable {
                     Text("\(state.stepsToday)")
                         .font(.system(size: 38, weight: .heavy, design: .rounded))
+                        .contentTransition(.numericText(value: Double(state.stepsToday)))
+                        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: state.stepsToday)
                 } else {
                     Text("—")
                         .font(.system(size: 38, weight: .heavy, design: .rounded))
