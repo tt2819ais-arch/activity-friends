@@ -221,6 +221,7 @@ enum L10n {
 
         // Reactions
         "react.sent": "Реакция отправлена",
+        "react.send": "Отправить реакцию",
         "react.received": "%@ отреагировал %@",
     ]
 
@@ -374,6 +375,7 @@ enum L10n {
         "widget.steps": "%d steps",
 
         "react.sent": "Reaction sent",
+        "react.send": "Send a reaction",
         "react.received": "%@ reacted %@",
     ]
 }
