@@ -1,21 +1,28 @@
 // FirebaseBackendService.swift
-// Real backend backed by Firebase Auth + Firestore.
-//
-// Why Firestore not Realtime Database:
-//  - addSnapshotListener gives us live updates with snapshot diffing — the
-//    spec's “friend changes activity → my widget updates immediately” works
-//    cleanly with a single users/{uid} listener that we keep open while the
-//    app is foregrounded.
-//  - Schema matches the JSON shape the spec described.
+// Firestore-only backend. We deliberately do NOT use Firebase Auth so the
+// app works on any newly-created Firebase project without requiring the
+// Email/Password (or any other) provider to be enabled in the console.
 //
 // Auth strategy:
-//  - We let the user pick a `username`. Firebase Auth requires email, so we
-//    derive `username@activityfriends.local`. The username is stored in the
-//    user document as a unique key for search.
+//  - On sign-up we generate a random uid (UUID), salt + SHA-256 hash the
+//    password, and store username/passwordSalt/passwordHash on the user doc.
+//  - On sign-in we query users by username, verify the hash client-side.
+//  - The current uid is persisted in App Group UserDefaults so listeners
+//    can be re-attached on launch.
+//
+// Firestore security rules required (test mode is fine for personal use):
+//   match /databases/{db}/documents {
+//     match /{document=**} { allow read, write: if true; }
+//   }
+//
+// Why Firestore not Realtime Database:
+//  - addSnapshotListener gives live updates with snapshot diffing — the
+//    spec's "friend changes activity → widget updates immediately" works
+//    cleanly with a single users/{uid} listener.
 
 import Foundation
 import Combine
-import FirebaseAuth
+import CryptoKit
 import FirebaseCore
 import FirebaseFirestore
 
@@ -24,7 +31,9 @@ final class FirebaseBackendService: BackendService {
     // MARK: shared
 
     private let db = Firestore.firestore()
-    private let auth = Auth.auth()
+
+    // Session uid — persisted across launches via SharedStorage.
+    private var sessionUid: String?
 
     // Listeners we hold for the lifetime of the signed-in session.
     private var meListener: ListenerRegistration?
@@ -46,17 +55,14 @@ final class FirebaseBackendService: BackendService {
         settings.cacheSettings = PersistentCacheSettings(sizeBytes: NSNumber(value: 100 * 1024 * 1024))
         db.settings = settings
 
-        // If we have a current Firebase user, set up listeners immediately.
-        if let uid = auth.currentUser?.uid {
+        // Restore session uid from app-group defaults so we can re-attach listeners.
+        sessionUid = SharedStorage.getString(.authUid)
+        if let uid = sessionUid {
             attachListeners(for: uid)
         }
     }
 
     // MARK: helpers
-
-    private func emailFor(username: String) -> String {
-        "\(username.lowercased())@activityfriends.local"
-    }
 
     private func usersCol() -> CollectionReference { db.collection("users") }
     private func requestsCol() -> CollectionReference { db.collection("friendRequests") }
@@ -68,62 +74,117 @@ final class FirebaseBackendService: BackendService {
         db.collection("users").document(uid).collection("dailySteps")
     }
 
-    // Encode/decode AppUser via Firestore's auto-codable.
     private func userDoc(_ uid: String) -> DocumentReference {
         usersCol().document(uid)
     }
 
+    /// Salt + SHA-256. Output is hex.
+    private func hash(password: String, salt: String) -> String {
+        let combined = "\(salt):\(password)"
+        let digest = SHA256.hash(data: Data(combined.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Map raw Firestore errors to friendly BackendError.
+    private func mapError(_ error: Error) -> BackendError {
+        let ns = error as NSError
+        // Firestore unavailable / no network.
+        if ns.domain == FirestoreErrorDomain {
+            switch ns.code {
+            case 14: return .generic("Нет соединения с сервером")
+            case 7:  return .generic("Доступ запрещён. Проверь правила Firestore.")
+            default: return .generic(ns.localizedDescription)
+            }
+        }
+        return .generic(ns.localizedDescription)
+    }
+
     // MARK: Auth
 
-    var currentUid: String? { auth.currentUser?.uid }
+    var currentUid: String? { sessionUid ?? SharedStorage.getString(.authUid) }
 
     func signUp(username: String, displayName: String, password: String) async throws -> AppUser {
-        // Check that username is free.
-        let snap = try await usersCol()
-            .whereField("username", isEqualTo: username.lowercased())
-            .limit(to: 1)
-            .getDocuments()
-        if !snap.documents.isEmpty { throw BackendError.usernameTaken }
+        let usernameLower = username.lowercased()
 
-        let result: AuthDataResult
+        // Check uniqueness.
         do {
-            result = try await auth.createUser(withEmail: emailFor(username: username), password: password)
+            let snap = try await usersCol()
+                .whereField("username", isEqualTo: usernameLower)
+                .limit(to: 1)
+                .getDocuments()
+            if !snap.documents.isEmpty { throw BackendError.usernameTaken }
+        } catch let err as BackendError {
+            throw err
         } catch {
-            let ns = error as NSError
-            // 17007 = emailAlreadyInUse in FIRAuthErrorCode.
-            if ns.code == 17007 { throw BackendError.usernameTaken }
-            throw BackendError.generic(ns.localizedDescription)
+            throw mapError(error)
         }
 
-        let uid = result.user.uid
-        var user = AppUser.newDefault(uid: uid, username: username.lowercased(), displayName: displayName)
+        let uid = UUID().uuidString
+        let salt = UUID().uuidString
+        let hashed = hash(password: password, salt: salt)
+
+        var user = AppUser.newDefault(uid: uid, username: usernameLower, displayName: displayName)
         user.language = L10nStore.shared.language.rawValue
-        try userDoc(uid).setData(from: user)
+
+        do {
+            // Encode user, then attach credential fields. Firestore.Encoder converts
+            // the Codable model to a [String: Any] dict.
+            var dict = try Firestore.Encoder().encode(user)
+            dict["passwordSalt"] = salt
+            dict["passwordHash"] = hashed
+            try await userDoc(uid).setData(dict)
+        } catch {
+            throw mapError(error)
+        }
+
+        sessionUid = uid
+        SharedStorage.setString(uid, for: .authUid)
         attachListeners(for: uid)
         return user
     }
 
     func signIn(username: String, password: String) async throws -> AppUser {
+        let usernameLower = username.lowercased()
+
+        let doc: QueryDocumentSnapshot
         do {
-            let result = try await auth.signIn(withEmail: emailFor(username: username), password: password)
-            let uid = result.user.uid
-            guard let user = try? await userDoc(uid).getDocument(as: AppUser.self) else {
-                throw BackendError.userNotFound
-            }
-            attachListeners(for: uid)
-            return user
+            let snap = try await usersCol()
+                .whereField("username", isEqualTo: usernameLower)
+                .limit(to: 1)
+                .getDocuments()
+            guard let first = snap.documents.first else { throw BackendError.userNotFound }
+            doc = first
+        } catch let err as BackendError {
+            throw err
         } catch {
-            let ns = error as NSError
-            // FIRAuthErrorCode raw values:
-            // 17009 wrongPassword, 17011 userNotFound, 17004 invalidCredential.
-            if ns.code == 17011 { throw BackendError.userNotFound }
-            if ns.code == 17009 || ns.code == 17004 { throw BackendError.wrongPassword }
-            throw BackendError.generic(ns.localizedDescription)
+            throw mapError(error)
         }
+
+        let data = doc.data()
+        guard let salt = data["passwordSalt"] as? String,
+              let storedHash = data["passwordHash"] as? String else {
+            throw BackendError.userNotFound
+        }
+        let computed = hash(password: password, salt: salt)
+        guard computed == storedHash else { throw BackendError.wrongPassword }
+
+        let user: AppUser
+        do {
+            user = try doc.data(as: AppUser.self)
+        } catch {
+            throw mapError(error)
+        }
+
+        let uid = doc.documentID
+        sessionUid = uid
+        SharedStorage.setString(uid, for: .authUid)
+        attachListeners(for: uid)
+        return user
     }
 
     func signOut() {
-        try? auth.signOut()
+        sessionUid = nil
+        SharedStorage.setString(nil, for: .authUid)
         meListener?.remove()
         meListener = nil
         friendListeners.values.forEach { $0.remove() }

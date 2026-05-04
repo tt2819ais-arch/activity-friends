@@ -15,30 +15,50 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ZStack {
+                PremiumBackground()
+
                 ScrollView {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 22) {
                         header
 
-                        stepsCard
-                        motivationCard
-                        currentActivityCard
-                        moodCard
-                        quickActionsRow
-                        activitiesGrid
+                        sectionWrap(icon: "sun.max.fill", title: tr("home.section.today")) {
+                            VStack(spacing: 12) {
+                                stepsHeroCard
+                                motivationCard
+                                currentActivityCard
+                            }
+                        }
+
+                        sectionWrap(icon: "face.smiling.fill", title: tr("home.section.howAreYou")) {
+                            moodCard
+                        }
+
+                        sectionWrap(icon: "bolt.fill", title: tr("home.section.go")) {
+                            quickActionsRow
+                        }
+
+                        sectionWrap(icon: "bolt.heart.fill", title: tr("home.section.activities"),
+                                    trailing: AnyView(addCustomButton)) {
+                            activitiesGrid
+                        }
 
                         if !state.recentReactions.isEmpty {
-                            recentReactionsCard
+                            sectionWrap(icon: "heart.text.square.fill", title: tr("friends.reactions")) {
+                                recentReactionsCard
+                            }
                         }
+
+                        Color.clear.frame(height: 12)
                     }
-                    .padding(.horizontal)
+                    .padding(.horizontal, 18)
                     .padding(.bottom, 40)
                 }
+                .scrollContentBackground(.hidden)
                 .refreshable {
                     await state.refreshAll()
                     await state.refreshSteps()
                 }
 
-                // Particle layer sits on top, ignores hits.
                 ConfettiView(trigger: $confettiTrigger)
                     .allowsHitTesting(false)
             }
@@ -49,9 +69,14 @@ struct HomeView: View {
                         SettingsView()
                     } label: {
                         Image(systemName: "gearshape.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(AppPalette.inkSoft)
+                            .padding(8)
+                            .background(.ultraThinMaterial, in: Circle())
                     }
                 }
             }
+            .toolbarBackground(.hidden, for: .navigationBar)
             .sheet(isPresented: $showActivityPicker) {
                 ActivityPickerView(isPresented: $showActivityPicker)
             }
@@ -90,77 +115,183 @@ struct HomeView: View {
         Haptics.success()
     }
 
+    // MARK: Section wrapper
+
+    @ViewBuilder
+    private func sectionWrap<Content: View>(
+        icon: String,
+        title: String,
+        trailing: AnyView? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                SectionHeading(icon: icon, title: title)
+                if let t = trailing { t }
+            }
+            content()
+        }
+    }
+
+    private var addCustomButton: some View {
+        Button {
+            Haptics.tap()
+            showCustomActivitySheet = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .heavy))
+                Text(tr("home.activities.add"))
+                    .font(.system(.caption2, design: .rounded).weight(.heavy))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(
+                Capsule().fill(LinearGradient(
+                    colors: [AppPalette.primary, AppPalette.primaryDeep],
+                    startPoint: .leading, endPoint: .trailing))
+            )
+        }
+        .buttonStyle(.pressable)
+    }
+
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center) {
-            Text(state.me?.avatarEmoji ?? "🙂")
-                .font(.system(size: 44))
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [AppPalette.primary.opacity(0.85), AppPalette.warning.opacity(0.85)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 56, height: 56)
+                    .shadow(color: AppPalette.primary.opacity(0.45), radius: 14, x: 0, y: 6)
+                Text(state.me?.avatarEmoji ?? "🙂")
+                    .font(.system(size: 28))
+            }
+
             VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: tr("home.greeting"), state.me?.displayName ?? ""))
-                    .font(.title2.bold())
-                Text("@\(state.me?.username ?? "")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(tr("home.greeting.line"))
+                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .foregroundStyle(AppPalette.inkSoft.opacity(0.8))
+                    .textCase(.uppercase)
+                    .tracking(1)
+                Text(state.me?.displayName ?? "")
+                    .font(.system(.title, design: .rounded).weight(.heavy))
+                    .foregroundStyle(AppPalette.ink)
+                    .lineLimit(1)
             }
             Spacer()
         }
-        .padding(.top)
+        .padding(.top, 4)
     }
 
-    // MARK: Steps
+    // MARK: Steps hero
 
-    private var stepsCard: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(tr("home.steps"))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                if state.stepsAvailable {
-                    Text("\(state.stepsToday)")
-                        .font(.system(size: 38, weight: .heavy, design: .rounded))
-                        .contentTransition(.numericText(value: Double(state.stepsToday)))
-                        .animation(.spring(response: 0.5, dampingFraction: 0.7), value: state.stepsToday)
-                } else {
-                    Text("—")
-                        .font(.system(size: 38, weight: .heavy, design: .rounded))
-                    Text(tr("home.steps.unavailable"))
-                        .font(.caption2).foregroundStyle(.orange)
+    private var stepsHeroCard: some View {
+        let target = 10000
+        let progress = min(Double(state.stepsToday) / Double(target), 1.0)
+
+        return VStack(spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tr("home.steps"))
+                        .font(.system(.footnote, design: .rounded).weight(.semibold))
+                        .foregroundStyle(AppPalette.inkSoft.opacity(0.7))
+                        .textCase(.uppercase)
+                        .tracking(1.2)
+
+                    if state.stepsAvailable {
+                        Text("\(state.stepsToday)")
+                            .font(.system(size: 56, weight: .heavy, design: .rounded))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [AppPalette.primary, AppPalette.primaryDeep],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                            .contentTransition(.numericText(value: Double(state.stepsToday)))
+                            .animation(.spring(response: 0.5, dampingFraction: 0.7), value: state.stepsToday)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 56, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AppPalette.inkSoft)
+                    }
+
+                    if !state.stepsAvailable {
+                        Label(tr("home.steps.unavailable"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppPalette.warning)
+                    } else {
+                        Text("\(Int(progress * 100))% \(tr("home.dailyGoal"))")
+                            .font(.system(.footnote, design: .rounded).weight(.semibold))
+                            .foregroundStyle(AppPalette.inkSoft)
+                    }
                 }
-                if let me = state.me, me.streakDays > 0 {
-                    Text(String(format: tr("home.streak"), me.streakDays))
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.orange.opacity(0.2))
-                        .foregroundStyle(.orange)
-                        .clipShape(Capsule())
-                }
-            }
-            Spacer()
-            ZStack {
-                Circle().stroke(.gray.opacity(0.2), lineWidth: 10)
-                Circle()
-                    .trim(from: 0, to: CGFloat(min(Double(state.stepsToday) / 10000.0, 1.0)))
-                    .stroke(LinearGradient(colors: [AppPalette.primary, AppPalette.secondary],
+                Spacer()
+
+                ZStack {
+                    Circle()
+                        .stroke(AppPalette.primary.opacity(0.12), lineWidth: 11)
+                    Circle()
+                        .trim(from: 0, to: CGFloat(progress))
+                        .stroke(
+                            LinearGradient(colors: [AppPalette.primary, AppPalette.warning],
                                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                            style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("👟").font(.system(size: 28))
+                            style: StrokeStyle(lineWidth: 11, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .animation(.spring(response: 0.7, dampingFraction: 0.8), value: progress)
+                    Text("👟").font(.system(size: 32))
+                }
+                .frame(width: 92, height: 92)
             }
-            .frame(width: 84, height: 84)
+
+            if let me = state.me, me.streakDays > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(.white)
+                    Text(String(format: tr("home.streak"), me.streakDays))
+                        .font(.system(.subheadline, design: .rounded).weight(.bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                }
+                .padding(.vertical, 9).padding(.horizontal, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(colors: [AppPalette.warning, AppPalette.primaryDeep],
+                                           startPoint: .leading, endPoint: .trailing)
+                        )
+                )
+                .shadow(color: AppPalette.warning.opacity(0.35), radius: 10, x: 0, y: 5)
+            }
         }
-        .card()
+        .card(padding: 22, radius: 28)
     }
 
     // MARK: Motivation
 
     private var motivationCard: some View {
-        HStack {
+        HStack(spacing: 12) {
             Text("✨")
-            Text(state.motivation.isEmpty ? "🚀" : state.motivation)
-                .font(.headline)
+                .font(.system(size: 22))
+                .frame(width: 38, height: 38)
+                .background(
+                    Circle().fill(AppPalette.warning.opacity(0.20))
+                )
+            Text(state.motivation.isEmpty ? "🚀 Время двигаться!" : state.motivation)
+                .font(.system(.callout, design: .rounded).weight(.semibold))
+                .foregroundStyle(AppPalette.ink)
+                .lineLimit(3)
             Spacer()
         }
-        .card()
+        .card(padding: 14, radius: 22)
     }
 
     // MARK: Current activity
@@ -169,23 +300,37 @@ struct HomeView: View {
         Button {
             Haptics.tap(); showActivityPicker = true
         } label: {
-            HStack {
-                Text(currentActivityEmoji)
-                    .font(.system(size: 40))
-                    .frame(width: 56, height: 56)
-                    .background(AppPalette.primary.opacity(0.18))
-                    .clipShape(Circle())
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(colors: [AppPalette.primary.opacity(0.85), AppPalette.warning.opacity(0.7)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                        .frame(width: 64, height: 64)
+                        .shadow(color: AppPalette.primary.opacity(0.35), radius: 10, x: 0, y: 5)
+                    Text(currentActivityEmoji).font(.system(size: 32))
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(tr("home.activity.current")).font(.caption).foregroundStyle(.secondary)
+                    Text(tr("home.activity.current"))
+                        .font(.system(.footnote, design: .rounded).weight(.semibold))
+                        .foregroundStyle(AppPalette.inkSoft.opacity(0.7))
+                        .textCase(.uppercase)
+                        .tracking(1.2)
                     Text(currentActivityName)
-                        .font(.title3.bold())
+                        .font(.system(.title2, design: .rounded).weight(.heavy))
+                        .foregroundStyle(AppPalette.ink)
+                        .lineLimit(1)
                 }
                 Spacer()
-                Image(systemName: "pencil.circle.fill").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AppPalette.inkSoft.opacity(0.5))
             }
-            .card()
+            .card(padding: 16, radius: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
     }
 
     private var currentActivityEmoji: String {
@@ -209,130 +354,157 @@ struct HomeView: View {
     // MARK: Mood
 
     private var moodCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(tr("home.mood")).font(.caption).foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    MoodChip(mood: nil, isSelected: state.me?.moodId == nil) {
-                        Task { await state.setMood(nil) }
-                    }
-                    ForEach(Moods.all) { m in
-                        MoodChip(mood: m, isSelected: state.me?.moodId == m.id) {
-                            Task { await state.setMood(m.id) }
-                        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                MoodChip(mood: nil, isSelected: state.me?.moodId == nil) {
+                    Task { await state.setMood(nil) }
+                }
+                ForEach(Moods.all) { m in
+                    MoodChip(mood: m, isSelected: state.me?.moodId == m.id) {
+                        Task { await state.setMood(m.id) }
                     }
                 }
-                .padding(.horizontal, 2)
             }
+            .padding(.horizontal, 2)
         }
-        .card()
+        .padding(.vertical, 12)
+        .padding(.horizontal, 4)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.4), lineWidth: 1))
     }
 
     // MARK: Quick actions
 
     private var quickActionsRow: some View {
         HStack(spacing: 10) {
-            NavigationLink {
-                FriendsListView()
-            } label: {
-                quickButton(icon: "person.2.fill", titleKey: "home.btn.friends",
-                            badge: state.friends.count > 0 ? state.friends.count : nil)
-            }
-            NavigationLink {
-                FriendRequestsView()
-            } label: {
-                quickButton(icon: "envelope.badge.fill", titleKey: "home.btn.requests",
-                            badge: state.incoming.count > 0 ? state.incoming.count : nil)
-            }
-            NavigationLink {
-                FriendsMapView()
-            } label: {
-                quickButton(icon: "map.fill", titleKey: "home.btn.map", badge: nil)
-            }
+            quickActionLink(
+                destination: FriendsListView(),
+                icon: "person.2.fill",
+                titleKey: "home.btn.friends",
+                colors: [AppPalette.primary, AppPalette.primaryDeep],
+                badge: state.friends.count > 0 ? state.friends.count : nil
+            )
+            quickActionLink(
+                destination: FriendRequestsView(),
+                icon: "envelope.badge.fill",
+                titleKey: "home.btn.requests",
+                colors: [AppPalette.warning, AppPalette.primary],
+                badge: state.incoming.count > 0 ? state.incoming.count : nil
+            )
+            quickActionLink(
+                destination: FriendsMapView(),
+                icon: "map.fill",
+                titleKey: "home.btn.map",
+                colors: [AppPalette.secondary, Color(hex: "#3D4DB0")],
+                badge: nil
+            )
         }
     }
 
-    private func quickButton(icon: String, titleKey: String, badge: Int?) -> some View {
-        VStack(spacing: 6) {
-            ZStack {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-                if let b = badge {
-                    Text("\(b)")
-                        .font(.caption2.bold())
-                        .padding(4)
-                        .background(.red)
-                        .foregroundStyle(.white)
-                        .clipShape(Circle())
-                        .offset(x: 18, y: -16)
+    private func quickActionLink<Dest: View>(
+        destination: Dest,
+        icon: String,
+        titleKey: String,
+        colors: [Color],
+        badge: Int?
+    ) -> some View {
+        NavigationLink {
+            destination
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    ZStack {
+                        Image(systemName: icon)
+                            .font(.system(size: 19, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(
+                                LinearGradient(colors: colors,
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                            .shadow(color: colors.first?.opacity(0.4) ?? .clear,
+                                    radius: 10, x: 0, y: 5)
+                        if let b = badge {
+                            Text("\(b)")
+                                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Capsule().fill(AppPalette.danger))
+                                .offset(x: 18, y: -18)
+                        }
+                    }
+                    Spacer()
                 }
+                Text(tr(titleKey))
+                    .font(.system(.subheadline, design: .rounded).weight(.heavy))
+                    .foregroundStyle(AppPalette.ink)
             }
-            .frame(width: 46, height: 46)
-            .background(LinearGradient(colors: [AppPalette.primary, AppPalette.secondary],
-                                       startPoint: .top, endPoint: .bottom))
-            .clipShape(Circle())
-            Text(tr(titleKey)).font(.caption.bold())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(.ultraThinMaterial)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(.white.opacity(0.5), lineWidth: 1)
+            )
+            .shadow(color: AppPalette.ink.opacity(0.06), radius: 10, x: 0, y: 6)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .buttonStyle(.pressable)
     }
 
     // MARK: Activities grid
 
     private var activitiesGrid: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(tr("home.pickActivity")).font(.headline)
-                Spacer()
-                Button {
-                    showCustomActivitySheet = true
-                } label: {
-                    Label(tr("home.btn.addCustomActivity"), systemImage: "plus.circle.fill")
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(Activities.all) { a in
-                        ActivityChip(emoji: a.emoji, name: a.localizedName,
-                                     isSelected: state.me?.currentActivityId == a.id) {
-                            Task { await state.setActivity(a.id) }
-                        }
-                    }
-                    ForEach(state.me?.customActivities ?? []) { c in
-                        ActivityChip(emoji: c.emoji, name: c.name,
-                                     isSelected: state.me?.currentActivityId == c.id) {
-                            Task { await state.setActivity(c.id, customName: c.name) }
-                        }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Activities.all) { a in
+                    ActivityChip(emoji: a.emoji, name: a.localizedName,
+                                 isSelected: state.me?.currentActivityId == a.id) {
+                        Task { await state.setActivity(a.id) }
                     }
                 }
-                .padding(.horizontal, 2)
+                ForEach(state.me?.customActivities ?? []) { c in
+                    ActivityChip(emoji: c.emoji, name: c.name,
+                                 isSelected: state.me?.currentActivityId == c.id) {
+                        Task { await state.setActivity(c.id, customName: c.name) }
+                    }
+                }
             }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
         }
-        .card()
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.4), lineWidth: 1))
     }
 
     // MARK: Reactions
 
     private var recentReactionsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(tr("friends.reactions")).font(.headline)
+        VStack(spacing: 8) {
             ForEach(state.recentReactions.prefix(5)) { r in
-                HStack {
-                    Text(r.emoji).font(.title3)
-                    Text(String(format: tr("react.received"), r.fromDisplayName, r.emoji))
-                        .font(.subheadline)
+                HStack(spacing: 12) {
+                    Text(r.emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(AppPalette.warning.opacity(0.18)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.fromDisplayName)
+                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                            .foregroundStyle(AppPalette.ink)
+                        Text(DateFmt.relative(r.createdAt))
+                            .font(.caption2)
+                            .foregroundStyle(AppPalette.inkSoft.opacity(0.7))
+                    }
                     Spacer()
-                    Text(DateFmt.relative(r.createdAt))
-                        .font(.caption2).foregroundStyle(.secondary)
                 }
             }
         }
-        .card()
+        .card(padding: 16, radius: 22)
     }
 }
 
@@ -346,24 +518,41 @@ struct ActivityChip: View {
 
     var body: some View {
         Button(action: { Haptics.tap(); action() }) {
-            VStack(spacing: 4) {
-                Text(emoji).font(.system(size: 32))
+            VStack(spacing: 6) {
+                Text(emoji)
+                    .font(.system(size: 32))
                     .scaleEffect(isSelected ? 1.15 : 1.0)
                     .animation(.spring(response: 0.3, dampingFraction: 0.5), value: isSelected)
-                Text(name).font(.caption.bold())
+                Text(name)
+                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .foregroundStyle(isSelected ? .white : AppPalette.ink)
                     .lineLimit(1)
             }
-            .frame(width: 84, height: 84)
+            .frame(width: 92, height: 92)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? AppPalette.primary.opacity(0.25) : Color.gray.opacity(0.12))
+                Group {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [AppPalette.primary, AppPalette.primaryDeep],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(.white.opacity(0.55))
+                    }
+                }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? AppPalette.primary : .clear, lineWidth: 2)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(isSelected ? .white.opacity(0.5) : .white.opacity(0.7), lineWidth: 1)
             )
+            .shadow(color: isSelected ? AppPalette.primary.opacity(0.45) : AppPalette.ink.opacity(0.05),
+                    radius: isSelected ? 14 : 6, x: 0, y: isSelected ? 8 : 3)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
     }
 }
 
@@ -374,16 +563,33 @@ struct MoodChip: View {
 
     var body: some View {
         Button(action: { Haptics.tap(); action() }) {
-            HStack(spacing: 6) {
-                Text(mood?.emoji ?? "🙅").font(.title3)
-                Text(mood?.localizedName ?? "—").font(.subheadline)
+            HStack(spacing: 8) {
+                Text(mood?.emoji ?? "🙅")
+                    .font(.title3)
+                Text(mood?.localizedName ?? "—")
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                    .foregroundStyle(isSelected ? .white : AppPalette.ink)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(isSelected ? AppPalette.secondary.opacity(0.25) : Color.gray.opacity(0.12),
-                        in: Capsule())
-            .overlay(Capsule().stroke(isSelected ? AppPalette.secondary : .clear, lineWidth: 2))
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(
+                Group {
+                    if isSelected {
+                        Capsule().fill(
+                            LinearGradient(colors: [AppPalette.secondary, Color(hex: "#3D4DB0")],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                        )
+                    } else {
+                        Capsule().fill(.white.opacity(0.55))
+                    }
+                }
+            )
+            .overlay(
+                Capsule().stroke(isSelected ? .white.opacity(0.5) : .white.opacity(0.7), lineWidth: 1)
+            )
+            .shadow(color: isSelected ? AppPalette.secondary.opacity(0.4) : AppPalette.ink.opacity(0.04),
+                    radius: isSelected ? 10 : 4, x: 0, y: isSelected ? 6 : 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
     }
 }
 
